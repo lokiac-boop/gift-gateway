@@ -1,0 +1,24 @@
+{
+  "name": "gift-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "setup": "node setup.mjs",
+    "find-id": "node --env-file=.env app.mjs find-id",
+    "check-config": "node --env-file=.env app.mjs check",
+    "start": "node --env-file=.env app.mjs poll",
+    "webhook": "node --env-file=.env app.mjs webhook",
+    "build": "npm test",
+    "deploy": "wrangler deploy",
+    "check:worker": "wrangler deploy --dry-run --outdir .wrangler/rehearsal && node checks/worker.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261216.0",
+    "wrangler": "4.176.0"
+  }
+}

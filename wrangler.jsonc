@@ -1,0 +1,12 @@
+{
+  "name": "gift-gateway",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["fetch_redirect_error"],
+  "workers_dev": true,
+  "rules": [{ "type": "Data", "globs": ["**/*.png"], "fallthrough": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "GATEWAY", "class_name": "Gateway" }]
+  },
+  "exports": { "Gateway": { "type": "durable-object", "storage": "sqlite" } }
+}

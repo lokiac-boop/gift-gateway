@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#eef5fa">
+<title>Gift Gateway · Telegram setup</title>
+<style nonce="__NONCE__">
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{color-scheme:light;font:16px/1.55 system-ui,sans-serif;color:#15293d;background:#eef5fa}
+body{margin:0;min-height:100svh;padding:clamp(18px,6vh,74px) 14px;background:radial-gradient(ellipse at 70% 0%,#caf0ee,transparent 60%)}
+main{width:min(100%,494px);margin:auto}
+header{display:flex;align-items:center;gap:10px;font-weight:760;font-size:18px;letter-spacing:-.55px;margin:0 2px 18px}
+header svg{width:36px;height:36px}header span{font-weight:540;border-left:1px solid #afc3d1;color:#456076;font-size:14px;padding-left:12px;letter-spacing:0}
+article{padding:clamp(19px,5vw,34px);background:#fff;border-radius:24px;border:1px solid #d2e3eb;box-shadow:0 12px 36px #1435520d}
+h1{font-size:clamp(24px,5vw,31px);letter-spacing:-1.1px;line-height:1.16;margin:14px 0 10px}
+p{color:#495e72;margin:0 0 18px}
+.tag{font-weight:680;font-size:13px;color:#076866;background:#ddf5ef;padding:5px 10px;display:inline-block;border-radius:8px}
+button,a.primary{display:block;border:0;background:#116cbd;font:inherit;font-weight:680;color:#fff;border-radius:13px;cursor:pointer;width:100%;padding:14px;text-align:center;text-decoration:none}
+button:hover,a.primary:hover{background:#0d589a}button:disabled{opacity:.65;cursor:progress}
+:focus-visible{outline:3px solid #139ed5;outline-offset:3px}
+label{display:block;font-size:15px;font-weight:670;margin:18px 0 7px}
+input{font:inherit;font-size:16px;display:block;width:100%;min-width:0;padding:13px;border:1.2px solid #acbece;color:#15293d;border-radius:12px;background:#fcfdff}
+.help,li p{font-size:14px;margin:7px 0 10px;color:#4e6378}
+button.secondary{background:#e4f0fd;color:#095899;font-size:14px;padding:11px;margin:9px 0}
+button.secondary:hover{background:#d4e9ff}
+a{color:#095899;text-underline-offset:3px}
+code{font-size:.92em;padding:2px 5px;border-radius:5px;color:#103b56;background:#eaf3f8;font-weight:620}
+ol{padding-left:20px;margin:19px 0 24px}li{padding:0 0 10px 4px}li::marker{font-weight:750;color:#0069b8}
+#generated{font:13px/1.4 ui-monospace,monospace;letter-spacing:-.1px;padding:12px 8px}
+#notice{margin:16px 0 0;padding:12px;background:#fff1e5;color:#873209;font-size:14px;border-radius:12px;overflow-wrap:anywhere}
+#notice:empty{display:none}footer{margin:19px auto 0;max-width:360px;font-size:13px;text-align:center;color:#526b7c}
+#connect button{margin-top:23px}
+#finish p strong{overflow-wrap:anywhere}
+</style>
+</head>
+<body data-stage="__STAGE__">
+<main>
+<header>
+<svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+<rect width="40" height="40" rx="12" fill="#086cba"/>
+<path d="M10 20V31H30V20M8 15H32V20H8ZM20 15V31M20 15C9 15 10 7 14 8C18 8 20 15 20 15ZM20 15C31 15 30 7 26 8C22 8 20 15 20 15Z" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+Gift Gateway <span>Telegram setup</span>
+</header>
+<article>
+<section id="secrets" hidden>
+<span class="tag">Step 1 of 2</span>
+<h1>Save two secrets</h1>
+<p>Only your Cloudflare dashboard needs the bot token. Keep this tab open while you set up the Worker.</p>
+<ol>
+<li>Give your bot <b>Post Messages</b> permission in your Telegram channel.</li>
+<li>In <a href="https://dash.cloudflare.com/" target="_blank" rel="noopener noreferrer">Cloudflare</a>, open your Worker. Go to <b>Settings → Variables and Secrets → Add</b>. Choose <b>Secret</b> for each value.</li>
+<li>Set <code>BOT_TOKEN</code> to the token from <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">BotFather</a>.</li>
+<li>Set <code>SETUP_KEY</code> to the private key below. Save it in your password manager for the next step.
+<label for="generated">New key, generated on this device</label>
+<input readonly id="generated" autocomplete="off" spellcheck="false">
+<button id="copy" class="secondary" type="button">Copy setup key</button>
+<p class="help">Each reload generates a fresh suggestion. Keep the exact one you save in Cloudflare.</p></li>
+<li>Tap <b>Deploy</b> in Cloudflare, wait for it to finish, then return here.</li>
+</ol>
+<button id="refresh">I’ve saved both secrets</button>
+</section>
+<section id="connect" hidden>
+<span class="tag">Step 2 of 2</span>
+<h1>Connect your channel</h1>
+<p>We’ll check the bot’s permissions and give the Telegram channel owner control of publishing.</p>
+<form id="form" method="post">
+<label for="channel">Channel username or post link</label>
+<input id="channel" placeholder="@YourChannel" maxlength="260" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<p class="help">For a private channel, copy a message link from inside the channel. Invite links won’t work.</p>
+<label for="key">Setup key</label>
+<input id="key" type="password" maxlength="128" autocomplete="current-password" placeholder="Your saved setup key" required>
+<p class="help">Enter the <code>SETUP_KEY</code> you saved in Cloudflare. Keep the bot token in the dashboard.</p>
+<button id="submit" type="submit">Connect Telegram</button>
+</form>
+</section>
+<section id="finish" hidden>
+<span class="tag">Connected</span>
+<h1>Your bot is ready</h1>
+<p>Open <strong id="bot"></strong> from the account that owns <strong id="title"></strong> and tap <b>Start</b>.</p>
+<p>Send one free giveaway link. Check the draft, then tap <b>Cancel</b> for a private test.</p>
+<a class="primary" id="launch" rel="noopener noreferrer">Open bot in Telegram</a>
+</section>
+<section id="manual" hidden>
+<span class="tag">Manual configuration</span>
+<h1>Check the command-line setup</h1>
+<p>This Worker uses the optional four-secret setup. Follow the command-line instructions in the repository to finish linking Telegram.</p>
+</section>
+<noscript>Enable JavaScript to set up your bot.</noscript>
+<p id="notice" role="alert" aria-live="polite"></p>
+</article>
+<footer>Setup sends no channel posts. Every announcement requires the owner’s approval in Telegram.</footer>
+</main>
+<script nonce="__NONCE__">
+const byId=id=>document.getElementById(id);
+const stage=document.body.dataset.stage;
+byId(stage).hidden=false;
+if(stage==='secrets'){
+  byId('generated').value=crypto.randomUUID().replaceAll('-','');
+  byId('copy').onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(byId('generated').value);
+      byId('copy').textContent='Copied';
+    } catch {
+      byId('generated').select();
+      byId('copy').textContent='Press and hold the key to copy';
+    }
+  };
+  byId('refresh').onclick=()=>location.reload();
+}
+byId('form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=byId('submit'), status=byId('notice');
+  const key=byId('key').value.trim();
+  if(/^\d+:/.test(key)){byId('key').value='';status.textContent='That looks like a bot token. Enter your setup key here.';return}
+  button.disabled=true;button.textContent='Checking Telegram…';status.textContent='';
+  try{
+    const response=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
+      body:JSON.stringify({key,channel:byId('channel').value.trim()})});
+    const data=await response.json();
+    if(!response.ok){status.textContent=data.error || 'Connection failed. Please retry.';return}
+    byId('form').reset();
+    byId('bot').textContent='@'+data.bot;
+    byId('title').textContent=data.title;
+    byId('launch').href='https://t.me/'+data.bot;
+    byId('connect').hidden=true;byId('finish').hidden=false;
+  } catch {status.textContent='Connection interrupted. Check your internet connection and try again.'}
+  finally {button.disabled=false;button.textContent='Connect Telegram'}
+};
+</script>
+</body>
+</html>
