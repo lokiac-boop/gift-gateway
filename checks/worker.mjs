@@ -43,8 +43,8 @@ async function mockTelegram(req) {
       const message_id=++count;
       if (Number(args.chat_id)===id) posts.push(args);
       else if (args.reply_markup?.inline_keyboard) {
-        const publish=args.reply_markup.inline_keyboard.flat().find(b=>b.callback_data?.startsWith('publish|'));
-        if(publish)control={message_id,data:publish.callback_data};
+        const buttons=args.reply_markup.inline_keyboard.flat().filter(b=>b.callback_data);
+        if(buttons.length)control={message_id,buttons};
       }
       return ok({message_id,photo:[{file_id:'reusable-art-id'}]});
     }
@@ -73,7 +73,11 @@ const connect=(password=key)=>send('/connect',{key:password,channel:'@ExampleClu
 let seq=0;
 const deliver=(event,auth=secret)=>send('/telegram',{update_id:++seq,...event},{'X-Telegram-Bot-Api-Secret-Token':auth});
 const say=(text,who=456)=>deliver({message:{from:{id:who},chat:{type:'private',id:who},text}});
-const tap=()=>deliver({callback_query:{id:'q'+seq,from:{id:456},message:{chat:{type:'private',id:456},message_id:control.message_id},data:control.data}});
+const tap=(action='publish')=>{
+  const button=control.buttons.find(b=>b.callback_data.startsWith(action+'|'));
+  assert.ok(button,'Missing Telegram action '+action);
+  return deliver({callback_query:{id:'q'+seq,from:{id:456},message:{chat:{type:'private',id:456},message_id:control.message_id},data:button.callback_data}});
+};
 try {
   const html=await (await mf.dispatchFetch(origin+'/')).text();
   assert.match(html,/data-stage="connect"/);
@@ -114,5 +118,19 @@ try {
   owner=true;
   await tap();
   assert.equal(posts[1].link_preview_options.url,'https://t.me/nft/ToyBear-11998');
+  await say('/timezone');
+  await tap('zone:MSK');
+  const nextSource='https://t.me/tuberg_game?start=gw_2_demo';
+  await say(nextSource+'\nEnd: 2099-12-24 21:30 UTC');
+  await tap('edit');
+  await say('500NFTs');
+  await say('@GardenClub t.me/ExampleClub');
+  assert.equal(posts.length,2);
+  await tap();
+  assert.equal(posts.length,3);
+  assert.match(posts[2].caption,/500NFTs/);
+  assert.match(posts[2].caption,/25 Dec 2099, 12:30 AM MSK/);
+  assert.match(posts[2].caption,/@GardenClub, @ExampleClub/);
+  assert.equal(posts[2].reply_markup.inline_keyboard[0][0].url,nextSource);
   console.log('Cloudflare runtime checks passed. All Telegram calls were simulated.');
 } finally { await mf.dispose(); }

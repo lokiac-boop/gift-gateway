@@ -12,7 +12,6 @@ const slugPattern = /^[a-zA-Z][a-zA-Z0-9]{0,70}-[1-9]\d{0,11}$/;
 const handle = /^@[A-Za-z][A-Za-z0-9_]{2,31}$/;
 const linkPattern = /(?<![\w.@/:\\%-])(?:https:\/\/)?(?:t\.me|telegram\.me)\/[^\s<>"'`]+/giu;
 const trimUrl = s => s.replace(/[.,!?\])}…。，]+$/u, '');
-const uniq = list => [...new Set(list)];
 
 export function readLink(raw) {
   if (typeof raw !== 'string' || raw.length > 900) return null;
@@ -53,39 +52,102 @@ export function giftSlug(s) {
   return name + '-' + match[2];
 }
 
-// Owner-entered local times default to India. Explicit offsets take precedence.
-export function timeValue(s) {
-  const m = s.match(/^(\d{4}|\d{2})[-./](\d{2})[-./](\d{2}|\d{4})[T, ]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(IST|Z|UTC|[+-]\d{2}:?\d{2})?$/i);
-  if (!m || m[1].length === m[3].length) throw new InputError('Use 2027-01-24 20:00 IST or 24-01-2027 14:30 UTC.');
+export const timeZones = Object.freeze({UTC:0, MSK:180, IST:330});
+
+function zoneMinutes(zone) {
+  if (Object.hasOwn(timeZones,zone)) return timeZones[zone];
+  const offset=zone?.match(/^([+-])(\d{2}):(\d{2})$/);
+  const minutes=Number(offset?.[3]);
+  const total=Number(offset?.[2])*60+minutes;
+  if (!offset || minutes>59 || total>840) {
+    throw new InputError('Check the time zone. Use UTC, MSK, IST or an offset like +03:00.');
+  }
+  return offset[1]==='-' ? -total : total;
+}
+
+function parseTime(s) {
+  const m = s.match(/^(\d{4}|\d{2})[-./](\d{2})[-./](\d{2}|\d{4})[T, ]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(IST|MSK|МСК|Z|UTC|[+-]\d{2}:?\d{2})?$/iu);
+  if (!m || m[1].length === m[3].length) throw new InputError('Use 2027-01-24 20:00 with UTC, MSK or IST.');
   const [y,mo,d] = (m[1].length === 4 ? [m[1],m[2],m[3]] : [m[3],m[2],m[1]]).map(Number);
   const [h,mi,sec] = [m[4],m[5],m[6] || 0].map(Number);
   const wall = Date.UTC(y,mo-1,d,h,mi,sec);
-  const zone = (m[7] || 'IST').toUpperCase().replace(':','');
-  const z = zone === 'IST' ? '+0530' : /^(Z|UTC)$/.test(zone) ? '+0000' : zone;
-  const zh = Number(z.slice(1,3)), zm = Number(z.slice(3));
-  if (y<2000 || mo<1 || mo>12 || d<1 || new Date(wall).getUTCDate()!==d || h>23 || mi>59 || sec>59 ||
-      zm>59 || zh*60+zm>840) throw new InputError('Check the date, time and time zone.');
-  return wall - (z[0]==='-' ? -1 : 1) * (zh*60+zm)*60000;
+  if (y<2000 || mo<1 || mo>12 || d<1 || new Date(wall).getUTCDate()!==d || h>23 || mi>59 || sec>59) {
+    throw new InputError('Check the date, time and time zone.');
+  }
+  const raw = m[7]?.toUpperCase();
+  const zone = raw==='Z' ? 'UTC' : raw==='МСК' ? 'MSK' : raw?.replace(/^([+-]\d{2})(\d{2})$/,'$1:$2') || null;
+  // Without a source zone, store the original clock reading until the owner chooses.
+  return {ms:zone ? wall-zoneMinutes(zone)*60000 : wall,zone};
 }
 
-export function displayTime(ms) {
-  const t = new Date(ms + 330*60000);
+export function timeValue(s,preferred) {
+  const {ms,zone}=parseTime(s);
+  if (zone) return ms;
+  if (!preferred) throw new InputError('Choose a time zone with /timezone.');
+  return ms-zoneMinutes(preferred)*60000;
+}
+
+// Resolve both preview and publication from the original fields. Switching
+// between zones never compounds offsets or alters a known instant.
+export function timedDraft(draft,preferred) {
+  const result={...draft};
+  for (const k of ['start','end']) {
+    if (!draft[k]) continue;
+    const zoneKey=k+'Zone';
+    // Earlier versions stored absolute timestamps and displayed them in IST.
+    const source=Object.hasOwn(draft,zoneKey) ? draft[zoneKey] : 'IST';
+    result[zoneKey]=preferred || source;
+    if (!source && preferred) result[k]-=zoneMinutes(preferred)*60000;
+    if (!result[zoneKey]) result.needsZone=true;
+  }
+  return result;
+}
+
+export function displayTime(ms,zone) {
+  const t = new Date(ms + (zone ? zoneMinutes(zone)*60000 : 0));
   const mon = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[t.getUTCMonth()];
   const h = t.getUTCHours();
   const two = n => String(n).padStart(2,'0');
   const sec = t.getUTCSeconds() ? ':'+two(t.getUTCSeconds()) : '';
-  return `${t.getUTCDate()} ${mon} ${t.getUTCFullYear()}, ${h%12 || 12}:${two(t.getUTCMinutes())}${sec} ${h<12?'AM':'PM'} IST`;
+  return `${t.getUTCDate()} ${mon} ${t.getUTCFullYear()}, ${h%12 || 12}:${two(t.getUTCMinutes())}${sec} ${h<12?'AM':'PM'}${zone?' '+zone:''}`;
 }
 
-function subscriptions(value) {
-  const values = value.split(/[\s,]+/).filter(Boolean);
-  if (!values.length || values.length>8) throw new InputError('Enter up to eight public @channel names.');
-  return uniq(values.map(v => {
-    if (handle.test(v)) return v;
-    const c = readLink(v);
-    if (c?.kind === 'channel') return c.value;
-    throw new InputError('Use public @channel names for Subscribe. Private invite links stay private.');
-  }));
+export function subscriptions(value,manual=false) {
+  rejectPaid(value);
+  const values = value.split(/[\s,;،，]+/u).filter(Boolean);
+  if (!values.length) throw new InputError('Send channels together, e.g. @GardenClub t.me/ExampleClub.');
+  const channels=new Map();
+  for (const v of values) {
+    const link=readLink(v);
+    let channel=handle.test(v) ? v : link?.kind==='channel' ? link.value : null;
+    if (manual && !channel && handle.test('@'+v)) channel='@'+v;
+    if (channel && !/^@(nft|share|login|proxy|addstickers|invoice|joinchat|socks|boost|giftcode|addlist|addemoji|confirmphone|setlanguage)$/i.test(channel)) {
+      if (!channels.has(channel.toLowerCase())) channels.set(channel.toLowerCase(),channel);
+      continue;
+    }
+    // Only accept private invites in the owner's explicit Join reply. Never
+    // extract one automatically from a forwarded message or a pasted block.
+    const invite=manual && v.match(/^(?:https:\/\/)?(?:t\.me|telegram\.me)\/(?:\+|joinchat\/)([a-z0-9_-]{8,128})\/?$/i);
+    if (invite && !/^\d+$/.test(invite[1])) {
+      channels.set('+'+invite[1],'https://t.me/+'+invite[1]);
+      continue;
+    }
+    throw new InputError(manual ? 'Send only channel usernames or Telegram channel links. Try again with the full list.' : 'Use public @channel names for Subscribe. Private invite links stay private.');
+  }
+  const list=[...channels.values()];
+  if (list.join(', ').length>3000) throw new InputError('The list is too long for one post. Shorten it and send the full list again.');
+  return list;
+}
+
+export function giftAnswer(value) {
+  const text=value.trim();
+  rejectPaid(text);
+  const slug=giftSlug(text);
+  if (slug) return {slug};
+  if (!text || text.length>160 || /[<>\/\\@\p{Cc}]|\S\.\p{L}{2,}|\d+:[a-z0-9_-]{20,}|[\u202a-\u202e\u2066-\u2069]/iu.test(text)) {
+    throw new InputError('Send a short gift name, a quantity like 500NFTs, or a t.me/nft/ link.');
+  }
+  return {giftText:text};
 }
 
 // Reject explicit paid-entry language. A text filter cannot verify the rules behind a link.
@@ -120,15 +182,17 @@ export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
   for (const line of text.split(/\r?\n/)) {
     const standalone = giftSlug(line.trim());
     if (standalone) { gifts.push(standalone); continue; }
-    const m = line.trim().match(/^(?:[^\p{L}\d]+)?(prizes?|gift|prize pool|приз(?:ы)?|подарок|start(?:ed)?(?: at)?|начало|ends?(?: at)?|due to|deadline|окончание|subscribe|подписаться|requirements?|rules|условия)\s*[:：]\s*(.+)$/iu);
+    const m = line.trim().match(/^(?:[^\p{L}\d]+)?(prizes?|gift|prize pool|приз(?:ы)?|подарок|start(?:ed)?(?: at)?|начало|ends?(?: at)?|due to|deadline|окончание|subscribe|join|подписаться|requirements?|rules|условия)\s*[:：]\s*(.+)$/iu);
     if (!m) continue;
     const label = m[1].toLowerCase(), value = m[2].trim();
     const clear = !imported && value === '-';
     if (/^(?:prize|gift|приз|подарок)/u.test(label)) {
       const slug = giftSlug(value);
       if (slug) gifts.push(slug);
-      else if (!imported && !gifts.length && !entities.length) throw new InputError('Send a gift link or a name and number, e.g. Toy Bear #11998.');
-    } else if (/^(subscribe|подписаться)/u.test(label)) {
+      else if (!imported && !gifts.length) result.giftText=clear?'':giftAnswer(value).giftText;
+    } else if (/^(subscribe|join|подписаться)/u.test(label)) {
+      // An announcement can label its giveaway button URL "Join" too.
+      if (label==='join' && readLink(value)?.kind==='join') continue;
       try { result.subscribe = clear ? [] : subscriptions(value); }
       catch (e) { if (!imported) throw e; result.skipped = true; }
     } else if (/^(requirement|rules|условия)/u.test(label)) {
@@ -139,13 +203,17 @@ export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
     } else {
       const k = /^(start|начало)/u.test(label) ? 'start' : 'end';
       try {
-        result[k] = clear ? null : timeValue(value);
-        result[k+'Assumed'] = imported && !/(IST|Z|UTC|[+-]\d{2}:?\d{2})$/i.test(value);
+        const parsed=clear ? {ms:null,zone:null} : parseTime(value);
+        result[k]=parsed.ms;
+        result[k+'Zone']=parsed.zone;
       } catch (e) { if (!imported) throw e; result.skipped = true; }
     }
   }
   const slugs = new Map(gifts.map(s=>[s.toLowerCase(),s]));
   if (slugs.size > 1) throw new InputError('I found several different gifts. Choose one and send its exact gift link with the Join link.');
-  if (slugs.size) result.slug = [...slugs.values()][0];
+  if (slugs.size) {
+    result.slug = [...slugs.values()][0];
+    delete result.giftText;
+  }
   return result;
 }

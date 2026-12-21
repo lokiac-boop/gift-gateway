@@ -63,7 +63,7 @@ Use Node.js 24 with npm. Install development dependencies with `npm ci`. Run `np
 
 The dashboard setup maps the channel to its numeric ID and identifies the account marked as creator by Telegram. It keeps this mapping and the generated webhook secret in the Durable Object. The manual setup takes `OWNER_ID` and `WEBHOOK_SECRET` directly from your private environment. Both modes require a private chat with the configured owner.
 
-For each owner and channel, the bot keeps one draft, the last 128 handled update IDs, the cached Telegram file ID of the illustration, up to 100 published event keys and a delivery marker while a request is unconfirmed. Different event codes for the same giveaway can evade duplicate detection. The bot uses neither a personal Telegram session nor an external database account.
+For each owner and channel, the bot keeps the selected time zone, one draft, any unfinished editing step, the last 128 handled update IDs, the cached Telegram file ID of the illustration, up to 100 published event keys and a delivery marker while a request is unconfirmed. Different event codes for the same giveaway can evade duplicate detection. The bot uses neither a personal Telegram session nor an external database account.
 
 ## Reference documentation
 

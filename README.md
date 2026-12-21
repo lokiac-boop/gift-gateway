@@ -64,7 +64,28 @@ Send a free giveaway link to the bot in a private message. Wait for the preview 
 
 ## Make a post
 
-Send `/start` in the bot’s private chat from the Telegram account that owns the channel. Send one event per draft. Supported link patterns are shown below. The dots stand for each provider’s original event code.
+Open the bot’s private chat with the Telegram account that owns the channel.
+
+1. Paste one free giveaway link. Tap **Edit** under the private preview.
+2. At **Gift**, send just the name or quantity, such as `Toy Bear` or `500NFTs`. For a specific collectible, send `Toy Bear #11998` or its `t.me/nft/…` link.
+3. At **Join**, send every required channel in **one message**. For example, send `@GardenClub t.me/ExampleClub`. You can separate usernames or links with spaces, commas or new lines. The bot removes duplicates and keeps the original **Join Giveaway** button.
+4. Review the updated preview. Check the prize, deadline and entry conditions. Tap **Confirm free & publish** only when everything is correct.
+
+You can tap **Skip**, **Keep current** or **Clear** when offered. **Cancel edit** restores the previous draft. The bot only applies the changes after both replies.
+
+**Private invites are visible to everyone who sees the post.** The bot only includes them when you paste them directly at the **Join** prompt. If the full list is too long for a photo caption, the bot switches to a text post to keep every channel.
+
+### Choose your time zone
+
+Send `/timezone` and tap **UTC**, **MSK** (Moscow) or **IST** (India). The bot remembers your choice for this channel. You can change it on any timed preview. Times are optional and the editor only asks for **Gift** and **Join**.
+
+- If the original includes a time zone, the bot keeps it by default. Choosing a different zone shows the same deadline in that zone. For example, `17:00 UTC` becomes `8:00 PM MSK`.
+- If the original has no zone, the bot uses your selected zone without changing the clock time. If you haven’t chosen one, tap a zone in the preview before publishing.
+- To go back to keeping the original zone, send `/timezone auto`. Published posts stay unchanged.
+
+### Supported links
+
+Send one event per draft. The dots below stand for each provider’s original event code.
 
 | Provider | Link shape |
 | --- | --- |
@@ -79,19 +100,21 @@ For a post like the collectible mockup, paste a supported link and the actual `t
 
 You can forward the announcement to supply missing details. For a public `t.me/channel/123` link sent on its own, the bot asks Telegram to forward that post into the owner's private chat. This only works when Telegram allows the forward. If a button is absent from the forwarded copy, paste its Join link separately. The parser looks at text, captions, hidden Telegram links, supported buttons, and common English and Russian field labels. It skips private subscription invites and third-party free-form instructions. Review the source for anything missing.
 
-**Example edits** can go in one message. Replace the example details with those of the actual free event.
+### Optional details
+
+To add times or rules, send them directly while viewing the draft. The bot also accepts several labeled fields in one message. Replace the examples with the actual event details.
 
 ```text
 Gift: Toy Bear #11998
-Start: 2027-01-24 17:00 IST
-End: 2027-01-24 20:00 IST
-Subscribe: @GardenClub
+Start: 2027-01-24 17:00 UTC
+End: 2027-01-24 20:00 UTC
+Join: @GardenClub
 Rules: React to the original post
 ```
 
-- Omit unknown times. The bot displays times in India Standard Time. It accepts `YYYY-MM-DD HH:mm` and `DD-MM-YYYY HH:mm:ss` with optional `IST`, `UTC`, `Z` or a numeric offset such as `+03:00`. Check the warning on imported times that lack a zone.
-- Use up to eight public subscription handles and a short rule. Send `End: -`, `Start: -`, `Subscribe: -` or `Rules: -` to clear the field.
-- Use `/preview` to refresh, `/edit` for examples, `/cancel` to discard, and `/new` to start over. A new Join link requires a new draft.
+- Omit unknown times. The bot accepts `YYYY-MM-DD HH:mm` and `DD-MM-YYYY HH:mm:ss` with optional `UTC`, `MSK`, `IST`, `Z` or a numeric offset such as `+03:00`.
+- Send `End: -`, `Start: -`, `Gift: -`, `Join: -` or `Rules: -` to clear a field.
+- Use `/preview` to refresh or `/edit` to start the two questions. Use `/cancel` to leave a question or discard a draft when viewing the preview. Use `/new` to begin a different giveaway.
 - Confirm only free, age-appropriate giveaways with no purchase, deposit, paid ticket, wallet connection or fee. The bot rejects known paid-entry wording, but only the owner can check the actual event rules. It does not run draws, handle money or collect participant data.
 - If you provide an end time, the bot checks for expiration again when you publish. Posts already in the channel remain unchanged when time runs out.
 

@@ -46,7 +46,7 @@ function harness(custom={},config=cfg) {
     last:()=>calls.filter(c=>/^send(Message|Photo)$/.test(c.method) && c.chat_id===cfg.owner).at(-1),
     channel:()=>calls.filter(c=>/^send(Message|Photo)$/.test(c.method) && c.chat_id===pubId),
     say:(text,extra={})=>run({update_id:++id,message:{chat,from,text,...extra}}),
-    click:(action='publish',d=state.draft,user=from)=>run({update_id:++id,callback_query:{
+    click:(action='publish',d=state.prompt || state.draft,user=from)=>run({update_id:++id,callback_query:{
       id:'q'+id,from:user,message:{chat,message_id:d.previewId},data:action+'|'+d.rev
     }})
   };
@@ -63,9 +63,13 @@ test('Paste, supply missing gift, edit, approve, verify the public Telegram payl
   assert.equal(prev.link_preview_options.url,gift);
   assert.ok(findButton(prev,'publish'));
   assert.equal(prev.reply_markup.inline_keyboard[0][0].url,join);
+  await h.say('/timezone IST');
+  await h.say('Start: 2026-12-24 17:00\nEnd: 2026-12-24 20:00\nRules: Like & comment');
   await h.click('edit');
-  assert.match(h.last().text,/Edit your draft/);
-  await h.say('Start: 2026-12-24 17:00\nEnd: 2026-12-24 20:00\nSubscribe: @GardenClub\nRules: Like & comment');
+  assert.match(h.last().text,/<b>Gift<\/b>/);
+  await h.click('skip');
+  assert.match(h.last().text,/<b>Join<\/b>/);
+  await h.say('@GardenClub');
   assert.equal(h.channel().length,0);
   await h.click();
   assert.equal(h.channel().length,1);
@@ -92,8 +96,11 @@ test('A public post is forwarded only to owner and its fields are imported',asyn
       reply_markup:{inline_keyboard:[[{text:'Participate',url:join}]]}};
   }});
   await h.say('https://t.me/GardenClub/42');
+  assert.match(h.last().text,/Choose UTC, MSK or IST/);
+  assert.equal(findButton(h.last(),'publish'),undefined);
+  await h.click('zone:MSK');
   assert.ok(findButton(h.last(),'publish'));
-  assert.match(h.last().text,/Check the IST times/);
+  assert.match(h.last().text,/8:00 PM MSK/);
   assert.equal(h.last().link_preview_options.url,gift);
   assert.equal(h.channel().length,0);
 });
@@ -155,7 +162,7 @@ test('Errors and unavailable or mismatched gifts cannot produce a publish button
 });
 test('Expired or backward times disable publication, even after showing a valid preview',async()=>{
   const h=harness();
-  await h.say(both+'\nStart: 2026-12-24 21:00\nEnd: 2026-12-24 20:00');
+  await h.say(both+'\nStart: 2026-12-24 21:00 UTC\nEnd: 2026-12-24 20:00 UTC');
   assert.equal(findButton(h.last(),'publish'),undefined);
   await h.say('Start: -');
   assert.ok(findButton(h.last(),'publish'));
@@ -298,7 +305,7 @@ test('A very long source and large rule still produce a legal caption',async()=>
   const h=harness();
   const source='https://t.me/mrkt/app?startapp=giveaway'+'x'.repeat(500);
   const handles=Array.from({length:8},(_,i)=>'@'+ 'A'.repeat(29)+i).join(' ');
-  await h.say(source+'\nSubscribe: '+handles+'\nRules: '+'R'.repeat(220)+'\nEnd: 2027-12-20 21:00');
+  await h.say(source+'\nSubscribe: '+handles+'\nRules: '+'R'.repeat(220)+'\nEnd: 2027-12-20 21:00 MSK');
   assert.equal(h.last().method,'sendPhoto');
   assert.ok(h.last().caption.length<=1024);
   await h.click();
@@ -319,7 +326,162 @@ test('Owner can send an unlabelled gift name on the next line, then adjust dates
   await h.say(join+'\nToy Bear #11998\nStarted at: 2026-12-24 17:00\nEnds at: 2026-12-24 20:00',{forward_origin:{type:'channel'}});
   assert.equal(h.last().link_preview_options.url,gift);
   await h.say('Start: 2026-12-24 16:00 IST');
-  assert.match(h.last().text,/Check the IST times/);
+  assert.match(h.last().text,/Choose UTC, MSK or IST/);
   await h.say('End: 2026-12-24 21:00 IST');
-  assert.doesNotMatch(h.last().text,/Check the IST times/);
+  assert.doesNotMatch(h.last().text,/Choose UTC, MSK or IST/);
+  assert.ok(findButton(h.last(),'publish'));
+});
+
+test('Edit takes exactly two replies, replaces a collectible and preserves the giveaway URL',async()=>{
+  const h=harness();
+  await h.say(both);
+  const original=h.state().draft;
+  await h.click('edit');
+  const first=h.state().prompt;
+  assert.match(h.last().text,/<b>Gift<\/b>/);
+  await h.say('500NFTs');
+  assert.match(h.last().text,/<b>Join<\/b>/);
+  await h.click('publish',original);
+  await h.click('skip',first);
+  assert.equal(h.state().prompt.step,'join');
+  await h.say('@GardenClub, https://t.me/ExampleClub\nBareClub @gardenclub');
+  assert.match(h.last().caption,/500NFTs/);
+  assert.match(h.last().caption,/@GardenClub, @ExampleClub, @BareClub/);
+  assert.ok(findButton(h.last(),'publish'));
+  assert.equal(h.state().prompt,undefined);
+  assert.equal(h.state().draft.slug,undefined);
+  assert.equal(h.state().draft.gift,undefined);
+  assert.equal(h.channel().length,0);
+  await h.click();
+  const [post]=h.channel();
+  assert.match(post.caption,/<b>Prize<\/b>: 500NFTs/);
+  assert.match(post.caption,/<b>Join<\/b>: @GardenClub, @ExampleClub, @BareClub/);
+  assert.doesNotMatch(post.caption,/Toy Bear|t\.me\/nft|Private draft/);
+  assert.deepEqual(post.reply_markup.inline_keyboard,[[{text:'❄️ Join Giveaway',url:join}]]);
+  assert.equal(h.calls.filter(c=>c.method==='getUniqueGift').length,1);
+});
+
+test('Editing can be canceled at either step and bad replies stay on the current step',async()=>{
+  const h=harness();
+  await h.say(both+'\nSubscribe: @OriginalClub');
+  await h.say('/edit');
+  await h.say('https://example.org/notagift');
+  assert.equal(h.state().prompt.step,'gift');
+  await h.say('/cancel');
+  assert.equal(h.last().link_preview_options.url,gift);
+  await h.click('edit');
+  await h.say('Candy & Stars');
+  await h.say('@ExampleClub https://example.org/abc');
+  assert.match(h.last().text,/full list/);
+  assert.equal(h.state().prompt.step,'join');
+  await h.click('undo');
+  assert.equal(h.last().link_preview_options.url,gift);
+  assert.deepEqual(h.state().draft.subscribe,['@OriginalClub']);
+  await h.click('edit');
+  await h.say('Candy & Stars');
+  await h.say('https://t.me/+PrivateDemoLink @ExampleClub');
+  assert.match(h.last().caption,/Candy &amp; Stars/);
+  assert.match(h.last().caption,/Everyone who sees/);
+  await h.click('edit');
+  await h.say(gift);
+  await h.click('clear');
+  assert.equal(h.last().link_preview_options.url,gift);
+  assert.doesNotMatch(h.last().text,/PrivateDemoLink|ExampleClub|Candy/);
+  await h.click('edit');
+  await h.click('clear');
+  await h.click('skip');
+  assert.doesNotMatch(h.last().caption,/Toy Bear/);
+  assert.equal(h.channel().length,0);
+});
+
+test('A long Join list stays complete even when it exceeds the photo caption limit',async()=>{
+  const h=harness();
+  const names=Array.from({length:70},(_,i)=>'@ExampleCommunity'+i);
+  await h.say(join);
+  await h.click('edit');
+  await h.say('Toy Bear');
+  await h.say(names.join('\n'));
+  assert.equal(h.last().method,'sendMessage');
+  assert.ok(findButton(h.last(),'publish'));
+  await h.click();
+  assert.ok(h.channel()[0].text.includes(names.join(', ')));
+  assert.equal(h.calls.some(c=>c.method==='getUniqueGift'),false);
+});
+
+test('Paid conditions during either question close the draft and invalidate its buttons',async()=>{
+  for(const step of ['gift','join']){
+    const h=harness();
+    await h.say(join);
+    const old=h.state().draft;
+    await h.click('edit');
+    if(step==='join')await h.say('500NFTs');
+    await h.say('Pay to enter');
+    assert.equal(h.state().draft,undefined);
+    assert.equal(h.state().prompt,undefined);
+    await h.click('publish',old);
+    assert.equal(h.channel().length,0);
+  }
+});
+
+test('A labelled time keeps its original zone by default and can switch across midnight',async()=>{
+  const h=harness();
+  await h.say(join+'\nEnd: 2026-12-24 22:30 UTC');
+  const original=h.state().draft;
+  assert.match(h.last().caption,/24 Dec 2026, 10:30 PM UTC/);
+  await h.click('zone:MSK');
+  assert.match(h.last().caption,/25 Dec 2026, 1:30 AM MSK/);
+  await h.click('zone:IST');
+  assert.match(h.last().caption,/25 Dec 2026, 4:00 AM IST/);
+  assert.equal(h.state().draft.end,original.end);
+  await h.click('publish',original);
+  assert.equal(h.channel().length,0);
+  await h.click();
+  assert.match(h.channel()[0].caption,/25 Dec 2026, 4:00 AM IST/);
+  await h.say('t.me/tuberg_game?start=gw_sample\nEnd: 2026-12-24 19:00 MSK');
+  assert.match(h.last().caption,/9:30 PM IST/);
+  await h.say('/timezone auto');
+  assert.equal(h.state().zone,undefined);
+  assert.match(h.last().caption,/7:00 PM MSK/);
+});
+
+test('Unlabelled times wait for a choice, keep the clock reading and check the chosen deadline',async()=>{
+  const h=harness();
+  await h.say(both+'\nEnd: 2026-12-24 16:00');
+  assert.match(h.last().text,/Choose UTC, MSK or IST/);
+  assert.equal(findButton(h.last(),'publish'),undefined);
+  await h.click('zone:IST');
+  assert.match(h.last().text,/4:00 PM IST/);
+  assert.match(h.last().text,/deadline has passed/);
+  await h.click('zone:MSK');
+  assert.match(h.last().text,/4:00 PM MSK/);
+  assert.ok(findButton(h.last(),'publish'));
+  h.setTime('2026-12-24T13:00:00Z');
+  await h.click();
+  assert.equal(h.channel().length,0);
+  assert.match(h.last().text,/deadline has passed/);
+});
+
+test('The owner can save a zone before a draft, change it or go back without extra Edit questions',async()=>{
+  const h=harness();
+  await h.say('/timezone');
+  for(const zone of ['UTC','MSK','IST'])assert.ok(findButton(h.last(),'zone:'+zone));
+  await h.click('zone:UTC');
+  assert.equal(h.state().zone,'UTC');
+  await h.say(join);
+  await h.click('zones');
+  await h.click('undo');
+  assert.equal(h.state().zone,'UTC');
+  await h.say('/new');
+  await h.say(join+'\nEnd: 2026-12-24 16:00');
+  assert.match(h.last().caption,/4:00 PM UTC/);
+  await h.say('/tz bad');
+  assert.equal(h.state().zone,'UTC');
+  await h.say('/tz msk');
+  assert.match(h.last().caption,/4:00 PM MSK/);
+  await h.click('edit');
+  await h.say('500NFTs');
+  await h.say('none');
+  assert.match(h.last().caption,/4:00 PM MSK/);
+  assert.equal(h.state().prompt,undefined);
+  assert.ok(findButton(h.last(),'publish'));
 });

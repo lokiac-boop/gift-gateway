@@ -1,4 +1,4 @@
-import {displayTime, InputError, parseMessage, RestrictedEntry} from './parse.mjs';
+import {displayTime, giftAnswer, InputError, parseMessage, RestrictedEntry, subscriptions, timedDraft, timeZones} from './parse.mjs';
 import {isOwner, TelegramError} from './telegram.mjs';
 
 const help = [
@@ -6,24 +6,21 @@ const help = [
   'Paste one Tuberg, BestRandom, Fast Giveaways or MRKT giveaway link for an illustrated post. Add a Telegram gift link for the actual collectible card.',
   'You can also forward a public announcement or send its public post link. I’ll try to read the visible fields and Telegram links.',
   'Review the prize, times, entry rules and destination. Publish only if joining is completely free and no payment, wallet or purchase is required.',
-  '/preview · Latest draft\n/edit · Add or change details\n/new · Clear and start over\n/cancel · Discard'
-].join('\n\n');
-
-const editHelp = [
-  '✏️ <b>Edit your draft</b>',
-  'Send just the lines you want to change, or paste the new Telegram gift link. Times without a zone are read as IST.',
-  '<pre>Gift: Toy Bear #11998\nStart: 2027-01-24 17:00 IST\nEnd: 2027-01-24 20:00 IST\nSubscribe: @GardenClub\nRules: React to the original post</pre>',
-  'Use a dash to clear a detail, e.g. <code>End: -</code>. For a different giveaway, use /new first.'
+  '/edit · Gift, then required channels\n/timezone · UTC, MSK or IST\n/preview · Latest draft\n/new · Start over\n/cancel · Cancel the current step or draft',
+  'Optional dates can be sent directly, e.g. <code>End: 2027-01-24 20:00 MSK</code>.'
 ].join('\n\n');
 
 const uncertain = 'Telegram did not confirm delivery. Check the channel first. If the post is visible, send /posted. Only if it is missing, send /unsent to unlock the draft. Nothing will be sent automatically.';
 const escape = str => String(str).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const cb = (text,action,rev) => ({text,callback_data:action+'|'+rev});
 const joinRow = d => [{text:'❄️ Join Giveaway',url:d.join.url}];
+const zoneRow = (zone,rev) => Object.keys(timeZones).map(z=>cb((z===zone?'✓ ':'')+z,'zone:'+z,rev));
+const textLength = html => html.replace(/<[^>]*>/g,'').replace(/&(amp|lt|gt|quot);/g,'x').length;
 
 function blockReason(d, now) {
   if (!d.join) return 'Paste a giveaway link from Tuberg, BestRandom, Fast Giveaways or MRKT.';
   if (d.slug && !d.gift) return 'Check the gift link and use /preview.';
+  if (d.needsZone) return 'Choose UTC, MSK or IST below for the time without a zone.';
   if (d.end && d.end <= now) return 'This deadline has passed. Check the original giveaway.';
   if (d.start && d.end && d.start >= d.end) return 'The deadline must be after the start time.';
   return '';
@@ -35,18 +32,20 @@ export function makePost(d,channel,now,photo) {
     '🎁 <b>Gift Giveaway in ' + escape(d.join.name) + '</b>',
     '#gift #giveaway #подарок #розыгрыш', '',
     d.gift ? '🏆 <b>Prize</b>: <a href="'+giftUrl+'">' + escape(d.gift.label) + '</a>'
-           : 'See the original giveaway for the prize and rules.',
+           : d.giftText ? '🏆 <b>Prize</b>: '+escape(d.giftText) : 'See the original giveaway for the prize and rules.',
   ];
-  if (d.start) body.push((d.start>now ? '<b>Starts at</b>: ' : '<b>Started at</b>: ') + displayTime(d.start));
-  if (d.end) body.push('<b>Ends at</b>: ' + displayTime(d.end));
-  if (d.subscribe?.length) body.push('<b>Subscribe</b>: ' + d.subscribe.map(escape).join(', '));
+  if (d.start) body.push((!d.startZone || d.start>now ? '<b>Starts at</b>: ' : '<b>Started at</b>: ') + displayTime(d.start,d.startZone));
+  if (d.end) body.push('<b>Ends at</b>: ' + displayTime(d.end,d.endZone));
+  if (d.subscribe?.length) body.push('<b>Join</b>: ' + d.subscribe.map(escape).join(', '));
   if (d.rules) body.push('<b>Requirements</b>: ' + escape(d.rules));
   body.push('', 'Free entry · No purchase required');
   if (channel.startsWith('@')) body.push('', '❤️ <b>Follow ' + escape(channel) + ' for free gifts</b>');
   const base = {chat_id:channel,parse_mode:'HTML',reply_markup:{inline_keyboard:[joinRow(d)]}};
-  if (!giftUrl) return {...base,caption:body.join('\n'),show_caption_above_media:true,photo};
-  return {...base,text:body.join('\n'),
-    link_preview_options:{url:giftUrl,prefer_large_media:true,show_above_text:false}};
+  const text=body.join('\n');
+  if (!giftUrl && textLength(text)<=1024) return {...base,caption:text,show_caption_above_media:true,photo};
+  return {...base,text,link_preview_options:giftUrl
+    ? {url:giftUrl,prefer_large_media:true,show_above_text:false}
+    : {is_disabled:true}};
 }
 
 async function lookup(api,slug) {
@@ -54,7 +53,7 @@ async function lookup(api,slug) {
   try { item = await api('getUniqueGift',{name:slug}); }
   catch (e) {
     if (e instanceof TelegramError && e.code===400) throw new InputError('Telegram did not recognize that gift. Send its exact t.me/nft/ link.');
-    throw new InputError('I could not check the gift with Telegram. Try /preview again shortly.');
+    throw new InputError('I could not check the gift with Telegram. Please send the gift again shortly.');
   }
   if (!item || item.name?.toLowerCase() !== slug.toLowerCase() || !item.base_name ||
       !Number.isSafeInteger(item.number) || String(item.number)!==slug.split('-').at(-1)) {
@@ -74,7 +73,13 @@ function combine(d,fields) {
   if (fields.join && d.join && fields.join.url !== d.join.url) {
     throw new InputError('This draft has a different Join link. Use /new before starting another giveaway.');
   }
-  if (fields.slug && fields.slug !== d.slug) delete d.gift;
+  if (fields.slug) {
+    delete d.giftText;
+    if (fields.slug !== d.slug) delete d.gift;
+  } else if (fields.giftText !== undefined) {
+    delete d.gift;
+    delete d.slug;
+  }
   Object.assign(d,fields);
   delete d.rev;
   delete d.previewId;
@@ -91,7 +96,9 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
     ...(keys ? {reply_markup:{inline_keyboard:keys}} : {})
   });
   const q = update.callback_query;
-  const cmd = update.message?.text?.trim().match(/^\/([a-z]+)(?:@\w+)?$/i)?.[1]?.toLowerCase();
+  const text = update.message?.text?.trim() || '';
+  const command = text.match(/^\/([a-z]+)(?:@\w+)?(?:\s+(.+))?$/i);
+  const cmd = command?.[1].toLowerCase();
   const safeAnswer = text => api('answerCallbackQuery',{callback_query_id:q.id, ...(text ? {text} : {})}).catch(()=>{});
   const clean = d => d?.previewId && api('editMessageReplyMarkup',{
     chat_id:cfg.owner, message_id:d.previewId, reply_markup:{inline_keyboard:[]}
@@ -105,21 +112,27 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       return tell('That giveaway link has already been published.');
     }
     if (d.slug && !d.gift) d.gift = await lookup(api,d.slug);
-    const issue = blockReason(d,now);
+    const view=timedDraft(d,s.zone);
+    const issue = blockReason(view,now);
     const rev = crypto.randomUUID().slice(0,18);
-    const controls = [[cb('✏️ Edit','edit',rev),cb('✖ Cancel','cancel',rev)]];
+    const actions=[cb('✏️ Edit','edit',rev)];
+    if (!d.start && !d.end) actions.push(cb('🕒 '+(s.zone || 'Time zone'),'zones',rev));
+    actions.push(cb('✖ Cancel','cancel',rev));
+    const controls=[actions];
     const notes = ['<b>Private draft → '+escape(cfg.channel)+'</b>'];
     if (d.join) notes.push('Join link · <code>'+escape(d.join.url)+'</code>');
-    if (d.startAssumed || d.endAssumed) notes.push('⚠️ The source left out a time zone. Check the IST times.');
+    if (d.start || d.end) controls.unshift(zoneRow(s.zone,rev));
+    if (d.subscribe?.some(c=>c.startsWith('https://'))) notes.push('⚠️ Everyone who sees the post can use the invite links.');
     if (d.skipped) notes.push('Check the original rules. Some details could not be imported.');
     let response;
     if (!d.join) {
-      if (d.gift) notes.push('🏆 '+escape(d.gift.label));
+      if (d.gift || d.giftText) notes.push('🏆 '+escape(d.gift?.label || d.giftText));
       notes.push('',issue);
       response=await tell(notes.join('\n'),controls);
     } else {
-      const post = makePost(d,cfg.channel,now,s.artworkId);
-      if (!d.gift) notes.push('Using the gift box. For the actual card, forward the announcement or send its gift link.');
+      const post = makePost(view,cfg.channel,now,s.artworkId);
+      if (!d.gift && !d.giftText) notes.push('Tap Edit to add the gift and required channels, or paste a gift link.');
+      if (!d.gift && post.text) notes.push('This list needs a text post to fit every channel.');
       if (issue) notes.push('⚠️ '+issue);
       else {
         notes.push('Check the link and rules. Confirm only if entry is free.');
@@ -128,15 +141,12 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       post.chat_id=cfg.owner;
       post.reply_markup={inline_keyboard:[joinRow(d),...controls]};
       const header = notes.join('\n')+'\n\n';
-      if (d.gift) {
-        post.text=header+post.text;
+      const field=post.text?'text':'caption';
+      if (textLength(header+post[field])>(post.text?4096:1024)) await tell(header);
+      else post[field]=header+post[field];
+      if (post.text) {
         response=await api('sendMessage',post);
       } else {
-        // Keep the caption below Telegram's 1024 character limit for long links.
-        if ((header+post.caption).replace(/<[^>]*>/g,'').length>1024) {
-          await tell(header);
-          post.caption='<b>Private draft</b>\n\n'+post.caption;
-        } else post.caption=header+post.caption;
         try { response=await api('sendPhoto',post); }
         catch (err) {
           if (err.code!==400 || !post.photo) throw err;
@@ -151,7 +161,8 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
   }
 
   async function publish(d) {
-    const issue = blockReason(d,now);
+    const view=timedDraft(d,s.zone);
+    const issue = blockReason(view,now);
     if (issue) return tell(issue);
     if (s.published?.includes(d.join.key)) return tell('Already published.');
     // Pin the destination to its numeric ID and verify this is a channel.
@@ -167,12 +178,12 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       }
     } catch { return tell('I cannot verify the destination. Check my admin rights and reconnect the channel, then use /preview.'); }
     if (target.type !== 'channel') return tell('The destination must be a channel. No post was sent.');
-    const payload = {...makePost(d,cfg.channel,now,s.artworkId),chat_id:target.id};
+    const payload = {...makePost(view,cfg.channel,now,s.artworkId),chat_id:target.id};
     s.pending=d.join.key;
     await save(); // A restarted process must not resend an unconfirmed channel post.
     let sent;
     try {
-      sent = await api(d.gift?'sendMessage':'sendPhoto',payload);
+      sent = await api(payload.text?'sendMessage':'sendPhoto',payload);
       if (!Number.isSafeInteger(sent?.message_id)) throw new Error('No message ID');
     } catch (e) {
       if (!(e instanceof TelegramError && e.rejected)) return tell(uncertain);
@@ -185,8 +196,72 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
     await save();
     await clean(d);
     const link = target.username ? 'https://t.me/'+target.username+'/'+sent.message_id : null;
-    return tell('✅ Published '+escape(d.gift?.label || d.join.name+' giveaway')+' in '+escape(cfg.channel)+'.',
+    return tell('✅ Published '+escape(d.gift?.label || d.giftText || d.join.name+' giveaway')+' in '+escape(cfg.channel)+'.',
       link ? [[{text:'View post ↗',url:link}]] : undefined);
+  }
+
+  // The two replies are staged separately from the draft until Join is complete.
+  // Each prompt has its own callback revision, including when there is no draft.
+  async function ask(step,changes={}) {
+    const d=s.draft;
+    const rev=crypto.randomUUID().slice(0,18);
+    const buttons=[];
+    let question;
+    if (step==='zone') {
+      question='<b>Time zone</b>\nCurrent setting · '+(s.zone || 'Keep the original zone')+
+        '\nI’ll remember this for future drafts. If the original has no zone, I’ll use the one you choose without changing the clock time.';
+      buttons.push(zoneRow(s.zone,rev),[cb('Keep original zone','zone:AUTO',rev)]);
+    } else {
+      if (!d) return tell('Paste a giveaway link first, then tap Edit.');
+      const gift=step==='gift';
+      const current=gift ? d.gift?.label || d.giftText : d.subscribe?.join(', ');
+      question=gift
+        ? '🎁 <b>Gift</b>\nSend a name, a gift link or a quantity like <code>500NFTs</code>.'
+        : '📢 <b>Join</b>\nSend all required channels together, separated by spaces, commas or new lines.\n<code>@GardenClub t.me/ExampleClub</code>\nPrivate invites you enter will be visible in the post.';
+      if (current) question+='\n\nCurrent · '+escape(current);
+      const row=[cb(current?'Keep current':'Skip','skip',rev)];
+      if (current || (gift && d.slug)) row.push(cb('Clear','clear',rev));
+      buttons.push(row);
+    }
+    buttons.push([cb(step==='zone'?'Cancel':'Cancel edit','undo',rev)]);
+    const [sent]=await Promise.all([tell(question,buttons),clean(s.prompt || d)]);
+    s.prompt={step,changes,rev,previewId:sent.message_id};
+  }
+
+  async function refresh() {
+    const oldId=(s.prompt || s.draft)?.previewId;
+    delete s.prompt;
+    await Promise.all([preview(),clean({previewId:oldId})]);
+  }
+
+  async function chooseZone(value) {
+    const zone=value.toUpperCase();
+    if (zone!=='AUTO' && !Object.hasOwn(timeZones,zone)) {
+      return tell('Choose UTC, MSK or IST. Use /timezone auto to keep the original zone.');
+    }
+    if (zone==='AUTO') delete s.zone;
+    else s.zone=zone;
+    if (s.draft) return refresh();
+    await clean(s.prompt);
+    delete s.prompt;
+    return tell(s.zone ? '✅ Saved '+s.zone+' for this channel.' : '✅ I’ll keep the original time zone.');
+  }
+
+  async function answerEdit(answer) {
+    const {step,changes}=s.prompt;
+    const skip=answer===null || /^skip$/i.test(answer);
+    const clear=answer==='-' || (step==='join' && /^none$/i.test(answer));
+    if (step==='gift') {
+      const fields=skip?{}:clear?{giftText:''}:giftAnswer(answer);
+      if (fields.slug) {
+        const d=s.draft;
+        fields.gift=fields.slug===d.slug && d.gift ? d.gift : await lookup(api,fields.slug);
+      }
+      return ask('join',fields);
+    }
+    if (!skip) changes.subscribe=clear ? [] : subscriptions(answer,true);
+    s.draft=combine({...s.draft},changes);
+    return refresh();
   }
 
   async function handle() {
@@ -208,10 +283,19 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
     if (q) {
       const [action,rev] = String(q.data).split('|');
       const d=s.draft;
-      if (!rev || rev!==d?.rev || q.message.message_id!==d.previewId) return safeAnswer('Outdated draft. Use /preview.');
+      const active=s.prompt || d;
+      if (!rev || rev!==active?.rev || q.message.message_id!==active.previewId) return safeAnswer('This button is out of date.');
       await safeAnswer();
+      if (s.prompt && action==='undo') return refresh();
+      if (s.prompt && s.prompt.step!=='zone') {
+        if (action==='skip' || action==='clear') return answerEdit(action==='skip'?null:'-');
+        return;
+      }
+      if (action.startsWith('zone:')) return chooseZone(action.slice(5));
+      if (s.prompt) return;
       if (action==='publish') return publish(d);
-      if (action==='edit') return tell(editHelp);
+      if (action==='edit') return ask('gift');
+      if (action==='zones') return ask('zone');
       if (action==='cancel') {
         delete s.draft;
         await clean(d);
@@ -220,15 +304,26 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       return;
     }
     if (cmd==='help' || cmd==='start') return tell(help);
-    if (cmd==='preview') return preview();
-    if (cmd==='edit') return tell(editHelp);
+    if (cmd==='preview' || (cmd==='cancel' && s.prompt)) return refresh();
+    if (cmd==='edit') return ask('gift');
+    if (cmd==='timezone' || cmd==='tz') {
+      if (s.prompt && s.prompt.step!=='zone') return tell('Finish the edit first, or use /cancel to go back.');
+      return command[2] ? chooseZone(command[2]) : ask('zone');
+    }
     if (cmd==='cancel' || cmd==='new') {
-      const d=s.draft;
+      const d=s.prompt || s.draft;
+      delete s.prompt;
       delete s.draft;
       await clean(d);
       return tell(cmd==='new'?'Paste one free giveaway link or forward the announcement.':'Draft discarded.');
     }
+    if (s.prompt && s.prompt.step!=='zone' && cmd==='skip') return answerEdit(null);
     if (cmd) return tell('Use /help to see all commands.');
+    if (s.prompt) {
+      if (!text || update.message.forward_origin) return tell('Please type or paste your reply directly, or use /cancel to go back.');
+      if (s.prompt.step==='zone') return chooseZone(text);
+      return answerEdit(text);
+    }
     let fields = parseMessage(update.message);
     if (fields.post) {
       // Telegram returns a Message, including any forwardable text, links and caption.
@@ -245,18 +340,18 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
     if (!Object.keys(fields).some(k => k!=='skipped')) {
       return tell('Send a supported giveaway link or a Telegram gift link. Forwarded buttons can be missing. You can paste the Join URL separately. Use /help for details.');
     }
-    if (!s.draft && !fields.join && !fields.slug) return tell('Start by sending the giveaway link or a Telegram gift.');
+    if (!s.draft && !fields.join && !fields.slug && !fields.giftText) return tell('Start by sending the giveaway link or a Telegram gift.');
     const old = s.draft;
     s.draft = combine({...old},fields);
-    await clean(old);
-    return preview();
+    return Promise.all([preview(),clean(old)]);
   }
   try { await handle(); }
   catch (err) {
     if (!(err instanceof InputError)) throw err;
     if (err instanceof RestrictedEntry && s.draft) {
-      const closed=s.draft;
+      const closed=s.prompt || s.draft;
       delete s.draft;
+      delete s.prompt;
       await save();
       await clean(closed);
     }
