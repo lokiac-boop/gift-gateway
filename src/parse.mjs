@@ -13,6 +13,10 @@ const handle = /^@[A-Za-z][A-Za-z0-9_]{2,31}$/;
 const linkPattern = /(?<![\w.@/:\\%-])(?:https:\/\/)?(?:t\.me|telegram\.me)\/[^\s<>"'`]+/giu;
 const trimUrl = s => s.replace(/[.,!?\])}…。，]+$/u, '');
 
+export function replaceTelegramLinks(text,replace) {
+  return text.replace(linkPattern,raw=>replace(readLink(trimUrl(raw))));
+}
+
 export function readLink(raw) {
   if (typeof raw !== 'string' || raw.length > 900) return null;
   const url = raw.replace(/^(?=(?:t\.me|telegram\.me)\/)/i, 'https://');
@@ -65,7 +69,7 @@ function zoneMinutes(zone) {
   return offset[1]==='-' ? -total : total;
 }
 
-function parseTime(s) {
+export function parseTime(s) {
   const m = s.match(/^(\d{4}|\d{2})[-./](\d{2})[-./](\d{2}|\d{4})[T, ]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(IST|MSK|МСК|Z|UTC|[+-]\d{2}:?\d{2})?$/iu);
   if (!m || m[1].length === m[3].length) throw new InputError('Use 2027-01-24 20:00 with UTC, MSK or IST.');
   const [y,mo,d] = (m[1].length === 4 ? [m[1],m[2],m[3]] : [m[3],m[2],m[1]]).map(Number);
@@ -155,14 +159,15 @@ function rejectPaid(text) {
   const remaining = text.normalize('NFKC').toLowerCase()
     .replace(/\b(?:ticket price|entry fee|admission|price per ticket)\s*[:=–-]?\s*free\b|(?:цена|стоимость) билета\s*[:=–-]?\s*бесплатно/gu,'')
     .replace(/\bno (?:purchase|payment|deposit|entry fee) (?:needed|required)\b/g,'');
-  if (/\b(?:ticket price|price per ticket|buy (?:a )?tickets?|entry (?:fee|cost|price)|paid entry|wager|betting|casino|deposit|pay to (?:join|enter)|purchase required|connect (?:your )?wallet|stake required|18\+)(?!\w)|(?:цена|стоимость) билета|(?:платный|платное) (?:вход|участие)|купить билет|взнос|депозит|\d+(?:[.,]\d+)?\s*(?:TON|USDT|XTR|stars?|₽|\$|₹)\b/iu.test(remaining)) {
+  if (/\b(?:ticket price|price per ticket|buy (?:a )?tickets?|entry (?:fee|cost|price)|paid entry|wager|betting|casino|deposit|pay to (?:join|enter)|purchase required|connect (?:your )?wallet|stake required|18\+)(?!\w)|(?:цена|стоимость) билета|(?:платный|платное) (?:вход|участие)|купить билет|взнос|депозит|подключ\p{L}* (?:свой )?кошел[её]к|казино|\d+(?:[.,]\d+)?\s*(?:TON|USDT|XTR|stars?\b|₽|\$|₹)(?!\w)/iu.test(remaining)) {
     throw new RestrictedEntry('Only free community gifts are supported. This text mentions a fee, payment or restricted activity. Any open draft has been closed.');
   }
 }
 
-export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
-  const text = (msg.text ?? msg.caption ?? '').trim();
-  const entities = msg.entities || msg.caption_entities || [];
+// Keep offsets relative to the exact original text, including leading emoji.
+export function messageLinks(msg) {
+  const text = msg.text ?? msg.caption ?? '';
+  const entities = msg.text != null ? msg.entities || [] : msg.caption_entities || [];
   const buttons = msg.reply_markup?.inline_keyboard?.flat() || [];
   rejectPaid([text,...buttons.map(b=>b.text)].join('\n'));
   const urls = [
@@ -175,14 +180,30 @@ export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
   const joins = new Map(parsed.filter(x=>x.kind==='join').map(x=>[x.key,x]));
   const gifts = parsed.filter(x=>x.kind==='gift').map(x=>x.slug);
   if (joins.size > 1) throw new InputError('I found several giveaway links. Send one giveaway per draft.');
+  return {text,entities,buttons,join:[...joins.values()][0],gifts};
+}
+
+export function uniqueGift(gifts) {
+  const slugs = new Map(gifts.map(s=>[s.toLowerCase(),s]));
+  if (slugs.size > 1) throw new InputError('I found several different gifts. Choose one and send its exact gift link with the Join link.');
+  return slugs.values().next().value;
+}
+
+export function plainDetail(text) {
+  return text.length<=300 && !/[<>\/\\\p{Cc}\p{Cf}]|\S\.\p{L}{2,}|\d+:[a-z0-9_-]{20,}/iu.test(text);
+}
+
+export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
+  const {text:raw,join,gifts}=messageLinks(msg);
+  const text=raw.trim();
   const result = {};
-  if (joins.size) result.join = [...joins.values()][0];
+  if (join) result.join = join;
   const post = readLink(text);
   if (post?.kind === 'post' && !imported) result.post = post;
   for (const line of text.split(/\r?\n/)) {
     const standalone = giftSlug(line.trim());
     if (standalone) { gifts.push(standalone); continue; }
-    const m = line.trim().match(/^(?:[^\p{L}\d]+)?(prizes?|gift|prize pool|приз(?:ы)?|подарок|start(?:ed)?(?: at)?|начало|ends?(?: at)?|due to|deadline|окончание|subscribe|join|подписаться|requirements?|rules|условия)\s*[:：]\s*(.+)$/iu);
+    const m = line.trim().match(/^(?:[^\p{L}\d]+)?(prizes?|gift|prize pool|приз(?:ы)?|подарок|start(?:ed)?(?: at)?|начало|ends?(?: at)?|due to|deadline|окончание|subscribe|join|подписаться|requirements?|rules|условия|note|important|quantity)\s*[:：]\s*(.+)$/iu);
     if (!m) continue;
     const label = m[1].toLowerCase(), value = m[2].trim();
     const clear = !imported && value === '-';
@@ -195,11 +216,15 @@ export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
       if (label==='join' && readLink(value)?.kind==='join') continue;
       try { result.subscribe = clear ? [] : subscriptions(value); }
       catch (e) { if (!imported) throw e; result.skipped = true; }
-    } else if (/^(requirement|rules|условия)/u.test(label)) {
-      // Never copy arbitrary third-party links or instructions into a public post.
+    } else if (label==='quantity') {
+      if (imported) continue;
+      if (!clear && !/^[1-9]\d{0,8}$/.test(value)) throw new InputError('Enter a positive number, e.g. Quantity: 5.');
+      result.quantity=clear?'':value;
+    } else if (/^(requirement|rules|условия|note|important)/u.test(label)) {
+      // More detailed third-party text extraction is opt-in under Edit.
       if (imported) { result.skipped = true; continue; }
-      if (value.length>220 || /[<>\/\\]|\S\.\p{L}{2,}|\p{Cf}/u.test(value)) throw new InputError('Use a short plain-text rule without links, up to 220 characters.');
-      result.rules = clear ? '' : value;
+      if (!plainDetail(value)) throw new InputError('Use plain text without links, up to 300 characters.');
+      result[label==='note' || label==='important'?'note':'rules'] = clear ? '' : value;
     } else {
       const k = /^(start|начало)/u.test(label) ? 'start' : 'end';
       try {
@@ -209,10 +234,8 @@ export function parseMessage(msg, imported = Boolean(msg.forward_origin)) {
       } catch (e) { if (!imported) throw e; result.skipped = true; }
     }
   }
-  const slugs = new Map(gifts.map(s=>[s.toLowerCase(),s]));
-  if (slugs.size > 1) throw new InputError('I found several different gifts. Choose one and send its exact gift link with the Join link.');
-  if (slugs.size) {
-    result.slug = [...slugs.values()][0];
+  if (gifts.length) {
+    result.slug=uniqueGift(gifts);
     delete result.giftText;
   }
   return result;

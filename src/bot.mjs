@@ -1,12 +1,13 @@
-import {displayTime, giftAnswer, InputError, parseMessage, RestrictedEntry, subscriptions, timedDraft, timeZones} from './parse.mjs';
+import {displayTime, giftAnswer, InputError, parseMessage, readLink, RestrictedEntry, subscriptions, timedDraft, timeZones} from './parse.mjs';
+import {importPost} from './import.mjs';
 import {isOwner, TelegramError} from './telegram.mjs';
 
 const help = [
   '🎁 <b>Free gift announcements</b>',
   'Paste one Tuberg, BestRandom, Fast Giveaways or MRKT giveaway link for an illustrated post. Add a Telegram gift link for the actual collectible card.',
-  'You can also forward a public announcement or send its public post link. I’ll try to read the visible fields and Telegram links.',
+  'Already have the announcement? Tap Edit → Paste or forward a post. Send the original message, its caption or a public post link. Forwarding can keep the hidden gift link.',
   'Review the prize, times, entry rules and destination. Publish only if joining is completely free and no payment, wallet or purchase is required.',
-  '/edit · Gift, then required channels\n/timezone · UTC, MSK or IST\n/preview · Latest draft\n/new · Start over\n/cancel · Cancel the current step or draft',
+  '/edit · Edit manually or import a post\n/import · Paste or forward a post\n/timezone · UTC, MSK or IST\n/preview · Latest draft\n/new · Start over\n/cancel · Cancel the current step or draft',
   'Optional dates can be sent directly, e.g. <code>End: 2027-01-24 20:00 MSK</code>.'
 ].join('\n\n');
 
@@ -22,6 +23,8 @@ function blockReason(d, now) {
   if (d.slug && !d.gift) return 'Check the gift link and use /preview.';
   if (d.needsZone) return 'Choose UTC, MSK or IST below for the time without a zone.';
   if (d.end && d.end <= now) return 'This deadline has passed. Check the original giveaway.';
+  // Without a zone, only reject a date once it has passed even in UTC−12.
+  if (d.endDay && now>=d.endDay+36*3600000) return 'This end date has passed. Check the original giveaway.';
   if (d.start && d.end && d.start >= d.end) return 'The deadline must be after the start time.';
   return '';
 }
@@ -34,10 +37,13 @@ export function makePost(d,channel,now,photo) {
     d.gift ? '🏆 <b>Prize</b>: <a href="'+giftUrl+'">' + escape(d.gift.label) + '</a>'
            : d.giftText ? '🏆 <b>Prize</b>: '+escape(d.giftText) : 'See the original giveaway for the prize and rules.',
   ];
+  if (d.quantity) body.push('<b>Quantity</b>: '+escape(d.quantity));
   if (d.start) body.push((!d.startZone || d.start>now ? '<b>Starts at</b>: ' : '<b>Started at</b>: ') + displayTime(d.start,d.startZone));
   if (d.end) body.push('<b>Ends at</b>: ' + displayTime(d.end,d.endZone));
+  if (d.endDay) body.push('<b>End date</b>: '+displayTime(d.endDay,'UTC').split(',')[0]);
   if (d.subscribe?.length) body.push('<b>Join</b>: ' + d.subscribe.map(escape).join(', '));
-  if (d.rules) body.push('<b>Requirements</b>: ' + escape(d.rules));
+  if (d.rules) body.push('<b>Requirements</b>' + (d.rules.includes('\n')?'\n• '+escape(d.rules).replaceAll('\n','\n• '):': '+escape(d.rules)));
+  if (d.note) body.push('📌 <b>Important</b>: '+escape(d.note));
   body.push('', 'Free entry · No purchase required');
   if (channel.startsWith('@')) body.push('', '❤️ <b>Follow ' + escape(channel) + ' for free gifts</b>');
   const base = {chat_id:channel,parse_mode:'HTML',reply_markup:{inline_keyboard:[joinRow(d)]}};
@@ -73,6 +79,9 @@ function combine(d,fields) {
   if (fields.join && d.join && fields.join.url !== d.join.url) {
     throw new InputError('This draft has a different Join link. Use /new before starting another giveaway.');
   }
+  if (fields.slug || fields.giftText!==undefined) delete d.quantity;
+  if (fields.end!==undefined) delete d.endDay;
+  if (fields.endDay) { delete d.end; delete d.endZone; }
   if (fields.slug) {
     delete d.giftText;
     if (fields.slug !== d.slug) delete d.gift;
@@ -97,12 +106,21 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
   });
   const q = update.callback_query;
   const text = update.message?.text?.trim() || '';
-  const command = text.match(/^\/([a-z]+)(?:@\w+)?(?:\s+(.+))?$/i);
+  const command = update.message?.forward_origin ? null : text.match(/^\/([a-z]+)(?:@\w+)?(?:\s+(.+))?$/i);
   const cmd = command?.[1].toLowerCase();
   const safeAnswer = text => api('answerCallbackQuery',{callback_query_id:q.id, ...(text ? {text} : {})}).catch(()=>{});
   const clean = d => d?.previewId && api('editMessageReplyMarkup',{
     chat_id:cfg.owner, message_id:d.previewId, reply_markup:{inline_keyboard:[]}
   }).catch(()=>{});
+
+  function revised(fields) {
+    const d=combine({...s.draft},fields);
+    if (d.join) {
+      const post=makePost(timedDraft(d,s.zone),cfg.channel,now,s.artworkId);
+      if (post.text && textLength(post.text)>4096) throw new InputError('This would be too long for one post. Shorten the channel list, requirements or note and try again.');
+    }
+    return d;
+  }
 
   async function preview() {
     const d=s.draft;
@@ -123,7 +141,15 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
     if (d.join) notes.push('Join link · <code>'+escape(d.join.url)+'</code>');
     if (d.start || d.end) controls.unshift(zoneRow(s.zone,rev));
     if (d.subscribe?.some(c=>c.startsWith('https://'))) notes.push('⚠️ Everyone who sees the post can use the invite links.');
-    if (d.skipped) notes.push('Check the original rules. Some details could not be imported.');
+    if (d.beforeImport) {
+      controls.push([cb('↩ Undo import','restore',rev)]);
+      notes.push('📥 Imported · Check the details against the original post.');
+      if (d.giftText && !d.gift) notes.push('Text prize only. Send the exact gift link if you want a collectible card.');
+      if (d.endDay) notes.push('The source lists a date only. Check the closing time before publishing.');
+      else if (d.note && !d.end) notes.push('No exact deadline was set. Check any timing in the note.');
+      notes.push('Send <code>Rules:</code>, <code>Note:</code>, <code>Quantity:</code> or <code>End:</code> with a correction. Use a dash to clear it.');
+    }
+    if (d.skipped) notes.push('⚠️ Some details could not be imported. Check dates, links and rules before publishing.');
     let response;
     if (!d.join) {
       if (d.gift || d.giftText) notes.push('🏆 '+escape(d.gift?.label || d.giftText));
@@ -131,7 +157,7 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       response=await tell(notes.join('\n'),controls);
     } else {
       const post = makePost(view,cfg.channel,now,s.artworkId);
-      if (!d.gift && !d.giftText) notes.push('Tap Edit to add the gift and required channels, or paste a gift link.');
+      if (!d.gift && !d.giftText) notes.push('Want to edit? Tap Edit to import a post or enter the gift and channels. You can also paste a gift link.');
       if (!d.gift && post.text) notes.push('This list needs a text post to fit every channel.');
       if (issue) notes.push('⚠️ '+issue);
       else {
@@ -211,14 +237,18 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       question='<b>Time zone</b>\nCurrent setting · '+(s.zone || 'Keep the original zone')+
         '\nI’ll remember this for future drafts. If the original has no zone, I’ll use the one you choose without changing the clock time.';
       buttons.push(zoneRow(s.zone,rev),[cb('Keep original zone','zone:AUTO',rev)]);
+    } else if (step==='import') {
+      if (!d?.join) return tell('Paste the giveaway link first, then use /import.');
+      question='📥 <b>Paste or forward a post</b>\nSend one original announcement with its caption, paste the text or send a public post link.\n\nForwarding can keep hidden gift links. I’ll keep your Join Giveaway button and show you a private preview.';
     } else {
       if (!d) return tell('Paste a giveaway link first, then tap Edit.');
       const gift=step==='gift';
       const current=gift ? d.gift?.label || d.giftText : d.subscribe?.join(', ');
       question=gift
-        ? '🎁 <b>Gift</b>\nSend a name, a gift link or a quantity like <code>500NFTs</code>.'
+        ? '🎁 <b>Gift</b>\nSend a name, gift link or quantity like <code>500NFTs</code> to edit manually.'+(d.join?' Have the original post? Use the import button below.':'')
         : '📢 <b>Join</b>\nSend all required channels together, separated by spaces, commas or new lines.\n<code>@GardenClub t.me/ExampleClub</code>\nPrivate invites you enter will be visible in the post.';
       if (current) question+='\n\nCurrent · '+escape(current);
+      if (gift && d.join) buttons.push([cb('📥 Paste or forward a post','import',rev)]);
       const row=[cb(current?'Keep current':'Skip','skip',rev)];
       if (current || (gift && d.slug)) row.push(cb('Clear','clear',rev));
       buttons.push(row);
@@ -260,7 +290,35 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       return ask('join',fields);
     }
     if (!skip) changes.subscribe=clear ? [] : subscriptions(answer,true);
-    s.draft=combine({...s.draft},changes);
+    s.draft=revised(changes);
+    return refresh();
+  }
+
+  async function publicPost(post) {
+    // Forward only the requested public message to the owner's own private chat.
+    try {
+      return await api('forwardMessage',{chat_id:cfg.owner,from_chat_id:post.from,
+        message_id:post.id,disable_notification:true});
+    } catch {
+      throw new InputError('Telegram could not forward that post. Paste the announcement text or send the original message.');
+    }
+  }
+
+  async function importAnnouncement() {
+    const post=!update.message.forward_origin && readLink(text);
+    const message=post?.kind==='post' ? await publicPost(post) : update.message;
+    const fields=importPost(message);
+    const original=s.draft;
+    if (fields.join && fields.join.key!==original.join.key) {
+      throw new InputError('This post links to a different giveaway. Send the matching post or use /cancel. Your original draft is unchanged.');
+    }
+    delete fields.join; // Only the event URL supplied by the owner may be published.
+    if (fields.slug) fields.gift=fields.slug===original.slug && original.gift ? original.gift : await lookup(api,fields.slug);
+    const next=revised({skipped:false,...fields});
+    // Keep one undo point. Repeated imports must not grow the stored session.
+    next.beforeImport={...original};
+    delete next.beforeImport.beforeImport;
+    s.draft=next;
     return refresh();
   }
 
@@ -288,12 +346,20 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       await safeAnswer();
       if (s.prompt && action==='undo') return refresh();
       if (s.prompt && s.prompt.step!=='zone') {
+        if (s.prompt.step==='gift' && action==='import') return ask('import');
+        if (s.prompt.step==='import') return;
         if (action==='skip' || action==='clear') return answerEdit(action==='skip'?null:'-');
         return;
       }
       if (action.startsWith('zone:')) return chooseZone(action.slice(5));
       if (s.prompt) return;
       if (action==='publish') return publish(d);
+      if (action==='restore' && d.beforeImport) {
+        const current=d.previewId;
+        s.draft=d.beforeImport;
+        s.draft.previewId=current;
+        return refresh();
+      }
       if (action==='edit') return ask('gift');
       if (action==='zones') return ask('zone');
       if (action==='cancel') {
@@ -306,6 +372,7 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
     if (cmd==='help' || cmd==='start') return tell(help);
     if (cmd==='preview' || (cmd==='cancel' && s.prompt)) return refresh();
     if (cmd==='edit') return ask('gift');
+    if (cmd==='import') return ask('import');
     if (cmd==='timezone' || cmd==='tz') {
       if (s.prompt && s.prompt.step!=='zone') return tell('Finish the edit first, or use /cancel to go back.');
       return command[2] ? chooseZone(command[2]) : ask('zone');
@@ -317,32 +384,25 @@ export async function processUpdate(update, cfg, store, api, now=Date.now()) {
       await clean(d);
       return tell(cmd==='new'?'Paste one free giveaway link or forward the announcement.':'Draft discarded.');
     }
-    if (s.prompt && s.prompt.step!=='zone' && cmd==='skip') return answerEdit(null);
+    if (['gift','join'].includes(s.prompt?.step) && cmd==='skip') return answerEdit(null);
     if (cmd) return tell('Use /help to see all commands.');
     if (s.prompt) {
+      if (s.prompt.step==='import' || (s.prompt.step==='gift' && s.draft.join &&
+          (update.message.forward_origin || update.message.caption || text.includes('\n') || readLink(text)?.kind==='post'))) {
+        return importAnnouncement();
+      }
       if (!text || update.message.forward_origin) return tell('Please type or paste your reply directly, or use /cancel to go back.');
       if (s.prompt.step==='zone') return chooseZone(text);
       return answerEdit(text);
     }
     let fields = parseMessage(update.message);
-    if (fields.post) {
-      // Telegram returns a Message, including any forwardable text, links and caption.
-      // Only forward the requested public post to the owner's own private chat.
-      let original;
-      try {
-        original = await api('forwardMessage',{chat_id:cfg.owner,from_chat_id:fields.post.from,
-          message_id:fields.post.id,disable_notification:true});
-      } catch {
-        return tell('Telegram could not forward that post. Send the public giveaway and gift links directly.');
-      }
-      fields = parseMessage(original,true);
-    }
+    if (fields.post) fields = parseMessage(await publicPost(fields.post),true);
     if (!Object.keys(fields).some(k => k!=='skipped')) {
       return tell('Send a supported giveaway link or a Telegram gift link. Forwarded buttons can be missing. You can paste the Join URL separately. Use /help for details.');
     }
     if (!s.draft && !fields.join && !fields.slug && !fields.giftText) return tell('Start by sending the giveaway link or a Telegram gift.');
     const old = s.draft;
-    s.draft = combine({...old},fields);
+    s.draft = revised(fields);
     return Promise.all([preview(),clean(old)]);
   }
   try { await handle(); }

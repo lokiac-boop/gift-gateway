@@ -7,7 +7,7 @@ Turn a free Telegram giveaway link into a private preview. The channel owner app
 | --- | --- |
 | One supported Join link | The provider name, a [gift-box illustration](src/gift-box.png) and the original Join button |
 | Join link and a Telegram gift link | The collectible’s name and number and a request for a native Telegram gift card |
-| A forwarded announcement | Available links, prize details, dates and public subscription handles. You can fill in anything missing. |
+| A giveaway link, then **Edit → Paste or forward a post** | A private preview with the prize, quantity, deadline, public channels, requirements and important notes found in the announcement |
 
 [See a sample post](docs/post-mockup.png) · [Posting instructions](#make-a-post) · [Troubleshooting](#troubleshooting)
 
@@ -66,6 +66,21 @@ Send a free giveaway link to the bot in a private message. Wait for the preview 
 
 Open the bot’s private chat with the Telegram account that owns the channel.
 
+### Import an existing post
+
+1. Send the giveaway link you want people to open. Under the private preview, tap **Edit → 📥 Paste or forward a post**. You can also send `/import`.
+2. Forward the original Telegram post, including its caption. You can also paste its text or send a public post link such as `t.me/ExampleClub/42`.
+3. Review the filled-in draft. The **Join Giveaway** button keeps the link from step 1. If the source points to a different event, the bot asks for the matching post.
+4. Tap **Undo import** to return to the previous draft or **Edit** to make changes. Use **Confirm free & publish** only after checking that the rules are complete and entry is free.
+
+**Forwarding works best for linked prizes.** For example, a post might say `1 место - Mood Pack` with a collectible link behind the name. If Telegram includes the link, the bot can check the collectible and show its number. Pasting plain text may only give the bot the name. You can add the exact gift link while viewing the draft.
+
+The bot reads English and Russian text, video and photo captions, and links Telegram includes with the message. It looks for public channels in subscription instructions, keeps tasks such as reacting or tapping a button, and shows important notes in the original language. A date alone stays a date. “Results later today” stays a note. Check relative dates against the original post before publishing.
+
+The bot cannot read text inside an image or video. Unusual wording may be missed. Private invites and outside links are excluded from automatic imports. If several different collectible links appear, paste the details with one gift link or use a quantity. The bot never publishes the original media.
+
+### Enter the details manually
+
 1. Paste one free giveaway link. Tap **Edit** under the private preview.
 2. At **Gift**, send just the name or quantity, such as `Toy Bear` or `500NFTs`. For a specific collectible, send `Toy Bear #11998` or its `t.me/nft/…` link.
 3. At **Join**, send every required channel in **one message**. For example, send `@GardenClub t.me/ExampleClub`. You can separate usernames or links with spaces, commas or new lines. The bot removes duplicates and keeps the original **Join Giveaway** button.
@@ -98,7 +113,7 @@ A Join URL identifies the provider and carries a launch parameter. The four exam
 
 For a post like the collectible mockup, paste a supported link and the actual `t.me/nft/…` link together or send them one after another. You can also send a single gift name and serial such as `Toy Bear #11998` or `ChillFlame-169393`. Telegram’s `getUniqueGift` must return a matching, available collectible before the bot creates the card. Checking the collectible cannot establish that the organizer owns it or will deliver it.
 
-You can forward the announcement to supply missing details. For a public `t.me/channel/123` link sent on its own, the bot asks Telegram to forward that post into the owner's private chat. This only works when Telegram allows the forward. If a button is absent from the forwarded copy, paste its Join link separately. The parser looks at text, captions, hidden Telegram links, supported buttons, and common English and Russian field labels. It skips private subscription invites and third-party free-form instructions. Review the source for anything missing.
+For a public `t.me/channel/123` link sent on its own, the bot asks Telegram to forward that post into the owner's private chat. This only works when Telegram allows the forward. With **Edit → Paste or forward a post**, the giveaway link you sent first still works even if the forwarded copy loses its button.
 
 ### Optional details
 
@@ -106,15 +121,17 @@ To add times or rules, send them directly while viewing the draft. The bot also 
 
 ```text
 Gift: Toy Bear #11998
+Quantity: 1
 Start: 2027-01-24 17:00 UTC
 End: 2027-01-24 20:00 UTC
 Join: @GardenClub
 Rules: React to the original post
+Note: Winners have 24 hours to respond
 ```
 
 - Omit unknown times. The bot accepts `YYYY-MM-DD HH:mm` and `DD-MM-YYYY HH:mm:ss` with optional `UTC`, `MSK`, `IST`, `Z` or a numeric offset such as `+03:00`.
-- Send `End: -`, `Start: -`, `Gift: -`, `Join: -` or `Rules: -` to clear a field.
-- Use `/preview` to refresh or `/edit` to start the two questions. Use `/cancel` to leave a question or discard a draft when viewing the preview. Use `/new` to begin a different giveaway.
+- To clear a field, send its label and a dash, for example `Note: -`, `Rules: -`, `Quantity: -`, `End: -`, `Start: -`, `Gift: -` or `Join: -`.
+- Use `/preview` to refresh or `/edit` to change details. Use `/cancel` to leave a question or discard a draft when viewing the preview. Use `/new` to begin a different giveaway.
 - Confirm only free, age-appropriate giveaways with no purchase, deposit, paid ticket, wallet connection or fee. The bot rejects known paid-entry wording, but only the owner can check the actual event rules. It does not run draws, handle money or collect participant data.
 - If you provide an end time, the bot checks for expiration again when you publish. Posts already in the channel remain unchanged when time runs out.
 

@@ -132,5 +132,26 @@ try {
   assert.match(posts[2].caption,/25 Dec 2099, 12:30 AM MSK/);
   assert.match(posts[2].caption,/@GardenClub, @ExampleClub/);
   assert.equal(posts[2].reply_markup.inline_keyboard[0][0].url,nextSource);
+  const importedSource='https://t.me/tuberg_game?start=gw_3_demo';
+  await say(importedSource);
+  await tap('edit');
+  await tap('import');
+  const caption='🥂1 место - Toy Bear\n☃️Подписка на @ExampleGarden\nПоставить реакции, нажать кнопку «участвую»\nОкончание: 25.12.2099 в 13:00 (МСК)\nВажно: Один приз на человека';
+  const event={message:{from:{id:456},chat:{type:'private',id:456},forward_origin:{type:'channel'},
+    caption,caption_entities:[{type:'text_link',offset:caption.indexOf('Toy Bear'),length:8,url:'https://t.me/nft/ToyBear-11998'}]}};
+  assert.equal((await deliver(event)).status,200);
+  assert.equal(posts.length,3);
+  await tap('restore');
+  await say('/import');
+  await deliver(event);
+  await tap();
+  assert.equal(posts.length,4);
+  assert.match(posts[3].text,/Toy Bear #11998/);
+  assert.match(posts[3].text,/@ExampleGarden/);
+  assert.match(posts[3].text,/Поставить реакции/);
+  assert.match(posts[3].text,/Один приз на человека/);
+  assert.match(posts[3].text,/25 Dec 2099, 1:00 PM MSK/);
+  assert.equal(posts[3].link_preview_options.url,'https://t.me/nft/ToyBear-11998');
+  assert.equal(posts[3].reply_markup.inline_keyboard[0][0].url,importedSource);
   console.log('Cloudflare runtime checks passed. All Telegram calls were simulated.');
 } finally { await mf.dispose(); }

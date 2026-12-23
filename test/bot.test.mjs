@@ -485,3 +485,152 @@ test('The owner can save a zone before a draft, change it or go back without ext
   assert.equal(h.state().prompt,undefined);
   assert.ok(findButton(h.last(),'publish'));
 });
+
+test('Edit → import a forwarded caption → preview the exact collectible → approve once',async()=>{
+  const source='https://t.me/tuberg_game?start=gw_100_example';
+  const h=harness({getUniqueGift:({name})=>{
+    assert.equal(name,'MoodPack-12345');
+    return {name,base_name:'Mood Pack',number:12345};
+  }});
+  const caption='🥂1 место - Mood Pack\nУ С Л О В И Я\n☃️Подписка на @SampleGarden\n🩵Поставить реакции, нажать кнопку «участвую»\n☃️Итоги сегодня во второй половине дня!';
+  await h.say(source);
+  assert.match(h.last().caption,/Want to edit/);
+  const old=h.state().draft;
+  await h.click('edit');
+  assert.ok(findButton(h.last(),'import'));
+  await h.click('import');
+  assert.match(h.last().text,/Paste or forward a post/);
+  assert.equal(findButton(h.last(),'publish'),undefined);
+  const prompt=h.state().prompt;
+  await h.say(undefined,{
+    caption,caption_entities:[{type:'text_link',url:'https://t.me/nft/MoodPack-12345',offset:caption.indexOf('Mood Pack'),length:9}],
+    video:{file_id:'never-publish-the-original'},forward_origin:{type:'channel'},
+    reply_markup:{inline_keyboard:[[{text:'Участвую!',url:source}]]}
+  });
+  assert.equal(h.state().prompt,undefined);
+  assert.equal(h.last().link_preview_options.url,'https://t.me/nft/MoodPack-12345');
+  assert.match(h.last().text,/Mood Pack #12345/);
+  assert.match(h.last().text,/@SampleGarden/);
+  assert.match(h.last().text,/No exact deadline/);
+  assert.ok(findButton(h.last(),'restore'));
+  assert.ok(findButton(h.last(),'publish'));
+  assert.ok(!JSON.stringify(h.state()).includes('never-publish-the-original'));
+  await h.click('publish',old);
+  await h.click('undo',prompt);
+  assert.equal(h.channel().length,0);
+  await Promise.all([h.click(),h.click()]);
+  assert.equal(h.channel().length,1);
+  const [post]=h.channel();
+  assert.match(post.text,/Mood Pack #12345/);
+  assert.match(post.text,/<b>Join<\/b>: @SampleGarden/);
+  assert.match(post.text,/Поставить реакции, нажать кнопку «участвую»/);
+  assert.match(post.text,/Итоги сегодня во второй половине дня/);
+  assert.doesNotMatch(post.text,/Ends at|Private draft|No exact deadline|Imported|Quantity|Check the/);
+  assert.deepEqual(post.reply_markup.inline_keyboard,[[{text:'❄️ Join Giveaway',url:source}]]);
+  assert.equal(h.calls.filter(x=>x.method==='getUniqueGift').length,1);
+  assert.equal(h.state().draft,undefined);
+});
+
+test('Pasting an announcement keeps its deadline, allows corrections and supports undo',async()=>{
+  const h=harness();
+  await h.say('/tz MSK');
+  await h.say(both+'\nSubscribe: @OldClub');
+  await h.say('/import');
+  await h.say('Prize: 500NFTs\nEnds: 24.12.2026 16:30 UTC\nRequirements:\n• Subscribe to @ExampleClub\n• React & reply\n• Tag a friend\nImportant: Claim within 48 hours');
+  assert.match(h.last().caption,/500NFTs/);
+  assert.match(h.last().caption,/7:30 PM MSK/);
+  assert.match(h.last().caption,/React &amp; reply\n• Tag a friend/);
+  assert.match(h.last().caption,/Claim within 48 hours/);
+  assert.doesNotMatch(h.last().caption,/Toy Bear|OldClub/);
+  const imported=h.state().draft;
+  await h.say('Note: -\nRules: Like and reply\nEnd: 24-12-2026 19:00 MSK');
+  assert.doesNotMatch(h.last().caption,/Claim within 48 hours|Tag a friend/);
+  assert.match(h.last().caption,/Like and reply/);
+  assert.match(h.last().caption,/7:00 PM MSK/);
+  await h.click('restore');
+  assert.equal(h.last().link_preview_options.url,gift);
+  assert.match(h.last().text,/@OldClub/);
+  assert.doesNotMatch(h.last().text,/500NFTs|Like and reply|Ends at/);
+  assert.equal(findButton(h.last(),'restore'),undefined);
+  await h.click('publish',imported);
+  assert.equal(h.channel().length,0);
+});
+
+test('A failed import can be retried or cancelled and never changes the owner’s Join button',async()=>{
+  const h=harness();
+  await h.say(join+'\nGift: 10 NFTs');
+  const draft=h.state().draft;
+  await h.click('edit');
+  await h.click('import');
+  await h.say('Prize: Cartoon Bear\nhttps://t.me/bestrandom?start=lot_join1000_other');
+  assert.match(h.last().text,/different giveaway/);
+  assert.deepEqual(h.state().draft,draft);
+  await h.say(undefined,{forward_origin:{type:'channel'},photo:[{file_id:'photo'}]});
+  assert.match(h.last().text,/couldn’t find details/);
+  await h.say('/new',{forward_origin:{type:'channel'}});
+  assert.deepEqual(h.state().draft,draft);
+  await h.say('Prize: Chill Flame #222');
+  assert.match(h.last().text,/did not match/);
+  assert.equal(h.state().prompt.step,'import');
+  assert.deepEqual(h.state().draft,draft);
+  await h.click('undo');
+  assert.match(h.last().caption,/10 NFTs/);
+  assert.equal(h.channel().length,0);
+  await h.click('edit');
+  await h.say('1 место - Mood Pack\nПодписка на @GardenClub',{forward_origin:{type:'channel'}});
+  assert.match(h.last().caption,/Mood Pack/);
+  assert.match(h.last().caption,/@GardenClub/);
+  assert.equal(h.last().reply_markup.inline_keyboard[0][0].url,join);
+});
+
+test('A public post link in the import prompt is read privately and dates still block expired drafts',async()=>{
+  const h=harness({forwardMessage:args=>{
+    assert.deepEqual(args,{chat_id:cfg.owner,from_chat_id:'@ExampleClub',message_id:87,disable_notification:true});
+    return {caption:'Prize: Toy Bear\nQuantity: 3\nDeadline: 24-12-2026 16:00\nJoin: @ExampleClub\nNote: One per person'};
+  }});
+  await h.say(join);
+  await h.say('/import');
+  await h.say('https://t.me/ExampleClub/87');
+  assert.equal(findButton(h.last(),'publish'),undefined);
+  await h.click('zone:IST');
+  assert.match(h.last().caption,/deadline has passed/);
+  await h.click('zone:UTC');
+  assert.ok(findButton(h.last(),'publish'));
+  await h.say('Quantity: 4');
+  await h.click();
+  assert.match(h.channel()[0].caption,/Quantity<\/b>: 4/);
+  assert.match(h.channel()[0].caption,/4:00 PM UTC/);
+  assert.match(h.channel()[0].caption,/One per person/);
+  assert.equal(h.channel()[0].reply_markup.inline_keyboard[0][0].url,join);
+});
+
+test('The import path rejects restricted entries and never accepts another account’s input',async()=>{
+  const h=harness();
+  await h.say(join);
+  const old=h.state().draft;
+  await h.say('/import');
+  await h.say('Prize: Toy Bear',{from:{id:321}});
+  assert.equal(h.state().prompt.step,'import');
+  assert.equal(h.state().draft.giftText,undefined);
+  await h.say('Prize: Toy Bear\nRules: Pay to join',{forward_origin:{type:'channel'}});
+  assert.equal(h.state().prompt,undefined);
+  assert.equal(h.state().draft,undefined);
+  await h.click('publish',old);
+  assert.equal(h.channel().length,0);
+});
+
+test('Importing only an end date replaces a clock without guessing an hour',async()=>{
+  const h=harness();
+  await h.say(join+'\nEnd: 26-12-2026 16:45 UTC');
+  await h.say('/import');
+  await h.say('Prize: 500 NFTs\nEnd date: 31.12.2026');
+  await h.say('/tz IST');
+  assert.match(h.last().caption,/<b>End date<\/b>: 31 Dec 2026/);
+  assert.doesNotMatch(h.last().caption,/Ends at|16:45|12:00 AM/);
+  await h.say('End: -');
+  assert.doesNotMatch(h.last().caption,/31 Dec 2026/);
+  await h.say('/import');
+  await h.say('End date: 18 December 2026');
+  assert.match(h.last().caption,/end date has passed/);
+  assert.equal(findButton(h.last(),'publish'),undefined);
+});
